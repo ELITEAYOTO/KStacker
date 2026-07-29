@@ -1,0 +1,259 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#                         KSTACKER - Configuration
+#                    Plugin de stacking avancé items/mobs
+#                        Optimisé pour serveur Faction
+# ═══════════════════════════════════════════════════════════════════════════
+
+general:
+  # Mode debug - affiche des infos détaillées dans la console
+  debug: false
+  
+  # Intervalle de mise à jour des display names (ticks)
+  display-update-interval: 20
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                           ITEM STACKING
+# ═══════════════════════════════════════════════════════════════════════════
+items:
+  # Activer le stacking d'items
+  enabled: true
+  
+  # Rayon de merge en blocs
+  merge-radius: 5
+  
+  # Stack maximum (0 = illimité)
+  max-stack-size: 0
+  
+  # Format d'affichage au sol
+  # {item} = nom de l'item ou CIT
+  # {amount} = quantité exacte
+  # {amount_formatted} = quantité formatée (1.2k, 5.4M...)
+  display-format: "&b{item} &7x&e{amount_formatted}"
+  
+  # Auto-blacklist - items qui ne se stackent JAMAIS automatiquement
+  auto-blacklist:
+    # Items avec durabilité (outils, armures, arcs, cannes à pêche...)
+    durability-items: true
+    # Items enchantés
+    enchanted-items: true
+    # Items avec meta custom (lore, display name personnalisé...)
+    custom-meta-items: false
+  
+  # Blacklist manuelle de materials (noms Bukkit)
+  # Liste: https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/Material.html
+  blacklist:
+    - BEDROCK
+    - BARRIER
+    - COMMAND
+    - COMMAND_MINECART
+    - MONSTER_EGG
+    - MOB_SPAWNER
+    - WRITTEN_BOOK
+    - ENCHANTED_BOOK
+  
+  # Blacklist par tag NBT - si l'item a ce tag, pas de stack
+  nbt-blacklist:
+    - "no-stack"
+    - "kgui-item"
+    - "soulbound"
+    - "kdungeon-item"
+  
+  # === CIT - Custom Item Textures ===
+  # Noms custom basés sur le tag NBT "sparrowmc-item"
+  cit:
+    enabled: true
+    # Tag NBT à lire pour identifier le CIT
+    nbt-tag: "sparrowmc-item"
+    # Mapping CIT ID -> nom affiché
+    names:
+      # Minerais
+      azurite: "&dAzurite"
+      saphir: "&bSaphir"
+      jaspe: "&cJaspe"
+      # Outils
+      pioche_azurite: "&bPioche Azurite"
+      pioche_saphir: "&9Pioche Saphir"
+      pioche_topaze: "&ePioche Topaze"
+      hache_azurite: "&bHache Azurite"
+      hache_saphir: "&9Hache Saphir"
+      hache_topaze: "&eHache Topaze"
+      pelle_azurite: "&bPelle Azurite"
+      pelle_saphir: "&9Pelle Saphir"
+      pelle_topaze: "&ePelle Topaze"
+      # Ajoutez vos CIT ici
+
+  # === Noms personnalisés pour les blocs ===
+  # Format: "MATERIAL:DATA" ou "MATERIAL" (data 0 par défaut)
+  # Pour les blocs avec textures custom dans le pack de textures
+  custom-block-names:
+    # Minerais (blocs non minés)
+    "STONE:3": "&d&lMinerai d'Azurite"      # Diorite -> Minerai d'Azurite
+    "STONE:5": "&c&lMinerai de Jaspe"      # Andesite -> Minerai de Jaspe
+    "STONE:1": "&c&lBloc de Jaspe"         # Granite -> Bloc de Jaspe
+    "STONE:4": "&9&lBloc de Saphir"      # Diorite Polie -> Minerai de Saphir
+    "PRISMARINE:2": "&9&lMinerai de Saphir"
+    "STONE:6": "&e&lMinerai Aleatoire"      # Granite Polie -> Minerai Aleatoire
+    "REDSTONE_LAMP_OFF": "&d&lBloc d'Azurite"
+    "REDSTONE_LAMP_ON": "&d&lBloc d'Azurite"
+    # Ajoutez vos blocs custom ici
+    # "MATERIAL:DATA": "&cNom Affiché"
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                            MOB STACKING
+# ═══════════════════════════════════════════════════════════════════════════
+mobs:
+  # Activer le stacking de mobs
+  enabled: true
+  
+  # Rayon de merge en blocs
+  merge-radius: 10
+  
+  # Stack maximum par entité
+  max-stack-size: 500
+  
+  # Format d'affichage au-dessus du mob
+  # {mob} = type de mob
+  # {count} = nombre dans le stack
+  display-format: "&c{mob} &7x&e{count}"
+  
+  # Désactiver l'IA des mobs stackés
+  # Ils restent immobiles et n'attaquent pas
+  disable-ai: true
+  
+  # Comportement de merge
+  merge:
+    # Le petit stack rejoint toujours le grand (pas l'inverse)
+    small-to-large: true
+    # Intervalle entre les vérifications de merge (ticks)
+    # Plus c'est haut, moins de CPU utilisé
+    # Pour 1000+ joueurs, recommandé: 60-80
+    check-interval: 60
+    # Passe "chunk-wide" : permet la fusion de mobs naturels disperses dans
+    # un meme chunk meme s'ils sont hors du merge-radius. Tres optimise car
+    # base sur le chunkCache du registry (pas de scan d'entites).
+    chunk-wide: true
+    # Rayon en chunks autour du chunk du mob a scanner pour la passe chunk-wide
+    # (0 = uniquement le chunk courant, 1 = 3x3 chunks, 2 = 5x5...).
+    chunk-wide-radius: 1
+  
+  # Loot et XP
+  loot:
+    # Drop le loot par mob tué (pas tout le stack d'un coup)
+    per-kill: true
+    # Override XP par mob (0 = utiliser valeur vanilla)
+    xp-override: 0
+  
+  # Blacklist de types de mobs (ne jamais stacker)
+  blacklist:
+    - ENDER_DRAGON
+    - WITHER
+    - IRON_GOLEM
+    - SNOWMAN
+    - VILLAGER
+    - HORSE
+    - WOLF
+    - OCELOT
+    - PIG_ZOMBIE
+    - GIANT
+  
+  # Ne pas stacker les mobs avec un nom custom
+  ignore-named-mobs: true
+  
+  # Séparer les bébés des adultes (pas de mix)
+  separate-babies: true
+  
+  # Attributs à comparer pour le merge
+  # Si différents, les mobs ne se stackent pas
+  compare-attributes:
+    # Couleur pour moutons
+    sheep-color: true
+    # Profession pour villageois
+    villager-profession: true
+    # Taille pour slimes/magma cubes
+    slime-size: true
+    # Variante pour chevaux
+    horse-variant: true
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                              MONDES
+# ═══════════════════════════════════════════════════════════════════════════
+worlds:
+  # Mode: 
+  #   whitelist = seuls ces mondes ont le stacking
+  #   blacklist = tous les mondes SAUF ceux listés
+  mode: whitelist
+  
+  # Liste des mondes
+  list:
+    - world
+    - world_nether
+    - world_the_end
+    - faction
+    - minage
+    - pvp
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                            WORLDGUARD
+# ═══════════════════════════════════════════════════════════════════════════
+regions:
+  # Activer l'intégration WorldGuard
+  enabled: true
+  
+  # Régions où le stacking est désactivé
+  disabled-regions:
+    - spawn
+    - safezone
+    - shop
+    - pvp_arena
+    - warzone
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                          INTÉGRATIONS
+# ═══════════════════════════════════════════════════════════════════════════
+integrations:
+  
+  # === ClearLag ===
+  clearlag:
+    # Protéger les MOBS stackés du clear
+    # Les mobs stackés ne seront JAMAIS supprimés par ClearLag
+    protect-stacked-mobs: true
+    
+    # Protéger les ITEMS stackés du clear
+    # Si false: les items au sol (cobble, dirt...) seront clear normalement
+    # Si true: les items stackés seront aussi protégés
+    protect-stacked-items: false
+    
+    # Bloquer les dégâts artificiels (CUSTOM, VOID, SUICIDE) sur mobs stackés
+    # Protection contre les plugins qui tuent via dégâts
+    block-artificial-damage: true
+  
+  # === Multiverse-Inventories ===
+  mv-inventories:
+    # Délai après changement de monde avant d'autoriser le pickup (ticks)
+    # Évite les conflits avec MvInventories (20 ticks = 1 seconde)
+    # Mettre 0 pour désactiver
+    world-change-delay: 20
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                          HOOKS PLUGINS
+# ═══════════════════════════════════════════════════════════════════════════
+hooks:
+  # === Kenchantement / Extra-Kill ===
+  # Quand le joueur tue un mob stacke, on lit le NBT de son arme :
+  # si "nbt-tag" present, killedCount = (fixed-kills-per-hit si > 0, sinon level + 1).
+  # Capping toujours fait par count du stack. Pas de dependance compile-time
+  # a Kenchantement -- detection 100% NBT.
+  kenchantement:
+    extra-kill:
+      enabled: true
+      nbt-tag: "kenchant_extra_kill"
+      # Si > 0, override la formule level+1 et applique cette valeur fixe.
+      fixed-kills-per-hit: 0
+
+# ═══════════════════════════════════════════════════════════════════════════
+#                          PERFORMANCE
+# ═══════════════════════════════════════════════════════════════════════════
+performance:
+  # Maximum de merges par tick (évite les lag spikes)
+  # Pour serveur 1000+ joueurs, recommandé: 50-100
+  max-merges-per-tick: 50

@@ -1,0 +1,28 @@
+name: KStacker
+version: ${project.version}
+main: me.krunsh.kstacker.KStacker
+author: Krunsh
+description: Advanced item and mob stacking plugin optimized for performance
+api-version: 1.8
+
+softdepend:
+  - WorldGuard
+  - ClearLag
+  - Multiverse-Core
+  - Multiverse-Inventories
+  - PlaceholderAPI
+
+commands:
+  kstacker:
+    description: Commandes principales KStacker
+    aliases: [ks, kstack]
+    permission: kstacker.admin
+    usage: /<command> <reload|stats|debug>
+
+permissions:
+  kstacker.admin:
+    description: Accès aux commandes admin KStacker
+    default: op
+  kstacker.bypass:
+    description: Bypass les restrictions de stacking
+    default: false
