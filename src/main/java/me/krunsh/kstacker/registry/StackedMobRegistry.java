@@ -1,9 +1,12 @@
 package me.krunsh.kstacker.registry;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Chunk;
 import org.bukkit.entity.LivingEntity;
 
-import de.tr7zw.changeme.nbtapi.NBTEntity;
 import me.krunsh.kstacker.KStacker;
 
 /**
@@ -62,6 +64,11 @@ public class StackedMobRegistry {
     
     // Cache par chunk pour le merge efficace (chunk key -> Set d'UUIDs)
     private final Map<Long, Set<UUID>> chunkCache = new ConcurrentHashMap<>();
+
+    // File circulaire persistante pour la fusion périodique. Elle évite de
+    // recréer une liste de tous les stacks à chaque passage.
+    private final Deque<UUID> periodicQueue = new ArrayDeque<>();
+    private final Set<UUID> periodicQueued = new HashSet<>();
     
     // Statistiques
     private long totalMobsStacked = 0;
@@ -86,6 +93,7 @@ public class StackedMobRegistry {
         
         if (previous == null) {
             totalMobsStacked += count;
+            enqueuePeriodic(entityId);
         } else {
             totalMobsStacked += (count - previous.count);
             // Retirer du cache chunk précédent
@@ -180,6 +188,7 @@ public class StackedMobRegistry {
         if (removed != null) {
             totalMobsStacked -= removed.count;
             removeFromChunkCache(entityId, removed.chunkKey);
+            discardPeriodic(entityId);
             return removed.count;
         }
         return null;
@@ -221,6 +230,58 @@ public class StackedMobRegistry {
             }
         }
         return result;
+    }
+
+    /**
+     * Retourne une tranche équitable de représentants pour la passe périodique.
+     * Les entrées valides sont remises en fin de file; les entrées supprimées
+     * restent de simples tombstones jusqu'à leur rencontre. Le nombre total de
+     * positions examinées est borné afin qu'un grand nettoyage ne crée pas de pic.
+     */
+    public synchronized List<LivingEntity> pollPeriodicCandidates(
+            int maxCandidates, int maxQueueInspections) {
+        if (maxCandidates <= 0 || maxQueueInspections <= 0 || periodicQueue.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<LivingEntity> result = new ArrayList<>(Math.min(maxCandidates, 16));
+        int inspected = 0;
+        int inspectionLimit = Math.min(maxQueueInspections, periodicQueue.size());
+        while (result.size() < maxCandidates
+                && inspected < inspectionLimit
+                && !periodicQueue.isEmpty()) {
+            UUID entityId = periodicQueue.pollFirst();
+            inspected++;
+            if (entityId == null || !periodicQueued.contains(entityId)) {
+                continue;
+            }
+
+            StackedMobData data = stackedMobs.get(entityId);
+            LivingEntity mob = data != null ? data.getEntity() : null;
+            if (data == null || mob == null || !data.isValid()) {
+                if (data != null) {
+                    stackedMobs.remove(entityId, data);
+                    totalMobsStacked -= data.count;
+                    removeFromChunkCache(entityId, data.chunkKey);
+                }
+                periodicQueued.remove(entityId);
+                continue;
+            }
+
+            periodicQueue.offerLast(entityId);
+            result.add(mob);
+        }
+        return result;
+    }
+
+    private synchronized void enqueuePeriodic(UUID entityId) {
+        if (entityId != null && periodicQueued.add(entityId)) {
+            periodicQueue.offerLast(entityId);
+        }
+    }
+
+    private synchronized void discardPeriodic(UUID entityId) {
+        periodicQueued.remove(entityId);
     }
     
     /**
@@ -321,27 +382,17 @@ public class StackedMobRegistry {
     }
 
     public void saveAll() {
-        int saved = 0;
-        int total = stackedMobs.size();
-        for (Map.Entry<UUID, StackedMobData> entry : stackedMobs.entrySet()) {
-            StackedMobData data = entry.getValue();
-            LivingEntity mob = data.getEntity();
-            if (mob != null && mob.isValid() && !mob.isDead()) {
-                try {
-                    NBTEntity nbt = new NBTEntity(mob);
-                    nbt.setInteger("KStackerCount", data.count);
-                    saved++;
-                } catch (Exception e) {
-                    // NBTEntity non supporte pour ce type d'entite
-                }
-            }
-        }
-        plugin.getLogger().info("[MobRegistry] Sauvegarde arret : " + saved + "/" + total + " mobs stackes persistés.");
+        // Les mutations normales écrivent déjà le NBT. Le service vide avant
+        // l'arrêt la seule file pouvant encore contenir des compteurs sales.
     }
 
     public void clear() {
         stackedMobs.clear();
         chunkCache.clear();
+        synchronized (this) {
+            periodicQueue.clear();
+            periodicQueued.clear();
+        }
         totalMobsStacked = 0;
     }
 

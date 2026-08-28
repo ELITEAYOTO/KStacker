@@ -19,6 +19,12 @@ public interface NMSHandler {
     void enableAI(LivingEntity entity);
 
     /**
+     * Retire immédiatement une entité temporaire de la vue des joueurs.
+     * Le serveur peut encore l'utiliser pour produire un vrai EntityDeathEvent.
+     */
+    boolean hideTemporaryEntity(LivingEntity entity);
+
+    /**
      * Vérifie si cette version NMS est supportée
      */
     boolean isSupported();

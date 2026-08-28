@@ -71,9 +71,8 @@ public class KStackerCommand implements CommandExecutor, TabCompleter {
         
         long start = System.currentTimeMillis();
         
-        // Recharger la config
-        plugin.reloadConfig();
-        plugin.getConfigManager().reload();
+        // Recharge config + cycle unregister/register du bridge KHope.
+        plugin.reload();
         
         // Mettre à jour les hooks
         if (plugin.getClearlagHook() != null) {
@@ -97,12 +96,105 @@ public class KStackerCommand implements CommandExecutor, TabCompleter {
         long totalItems = plugin.getItemRegistry().getTotalAmount();
         sender.sendMessage(PREFIX + "Items stackés: " + ChatColor.YELLOW + itemStacks + " stacks");
         sender.sendMessage(PREFIX + "Total items virtuels: " + ChatColor.YELLOW + formatNumber(totalItems));
+
+        // Fast-path KHopeSpigot -> KStacker
+        sender.sendMessage(ChatColor.GOLD + "=== Direct Drop ===");
+        sender.sendMessage(PREFIX + "Drops absorbés: " + ChatColor.GREEN
+                + formatNumber(plugin.getItemStackService().getDirectDropsAbsorbed()));
+        sender.sendMessage(PREFIX + "Items absorbés: " + ChatColor.GREEN
+                + formatNumber(plugin.getItemStackService().getDirectItemsAbsorbed()));
+        sender.sendMessage(PREFIX + "EntityItem évités: " + ChatColor.GREEN
+                + formatNumber(plugin.getItemStackService().getDirectEntitySpawnsAvoided()));
+        sender.sendMessage(PREFIX + "Fusions Minecraft bloquées: " + ChatColor.GREEN
+                + formatNumber(plugin.getSpawnBatchProcessor().getNativeItemMergesPrevented()));
+        sender.sendMessage(PREFIX + "Doublons de file évités: " + ChatColor.GREEN
+                + formatNumber(plugin.getSpawnBatchProcessor().getDuplicateItemQueueOffers()
+                + plugin.getSpawnBatchProcessor().getDuplicateMobQueueOffers()));
+        sender.sendMessage(PREFIX + "Files spawn: " + ChatColor.YELLOW
+                + plugin.getSpawnBatchProcessor().getPendingItemCount() + " items / "
+                + plugin.getSpawnBatchProcessor().getPendingMobCount() + " mobs"
+                + ChatColor.GRAY + " | pics: " + ChatColor.YELLOW
+                + plugin.getSpawnBatchProcessor().getMaximumPendingItems() + " / "
+                + plugin.getSpawnBatchProcessor().getMaximumPendingMobs());
+        sender.sendMessage(PREFIX + "Surcharges refusées (fallback vanilla): "
+                + (plugin.getSpawnBatchProcessor().getItemQueueOverflows()
+                + plugin.getSpawnBatchProcessor().getMobQueueOverflows() == 0L
+                ? ChatColor.GREEN : ChatColor.YELLOW)
+                + formatNumber(plugin.getSpawnBatchProcessor().getItemQueueOverflows()
+                + plugin.getSpawnBatchProcessor().getMobQueueOverflows()));
+
+        // Transactions de ramassage exactes
+        sender.sendMessage(ChatColor.GOLD + "=== Ramassages ===");
+        sender.sendMessage(PREFIX + "Joueur: " + ChatColor.GREEN
+                + formatNumber(plugin.getItemStackService().getPlayerInventoryTransfers())
+                + ChatColor.GRAY + " passages / " + ChatColor.YELLOW
+                + formatNumber(plugin.getItemStackService().getPlayerItemsTransferred())
+                + ChatColor.GRAY + " items remis");
+        sender.sendMessage(PREFIX + "Hopper: " + ChatColor.GREEN
+                + formatNumber(plugin.getItemStackService().getHopperInventoryTransfers())
+                + ChatColor.GRAY + " passages / " + ChatColor.YELLOW
+                + formatNumber(plugin.getItemStackService().getHopperItemsTransferred())
+                + ChatColor.GRAY + " items remis");
+        sender.sendMessage(PREFIX + "Ramassages partiels: " + ChatColor.YELLOW
+                + formatNumber(plugin.getItemStackService().getPartialInventoryTransfers()));
+        sender.sendMessage(PREFIX + "Restaurations de sécurité: "
+                + (plugin.getItemStackService().getInventoryTransferRollbacks() == 0L
+                ? ChatColor.GREEN : ChatColor.RED)
+                + formatNumber(plugin.getItemStackService().getInventoryTransferRollbacks()));
+
+        sender.sendMessage(ChatColor.GOLD + "=== Créatif 1.8 ===");
+        sender.sendMessage(PREFIX + "Anciens slots bloqués: " + ChatColor.GREEN
+                + formatNumber(plugin.getCreativeInventorySyncGuard()
+                .getStalePacketsRejected()));
+        sender.sendMessage(PREFIX + "Inventaires resynchronisés: " + ChatColor.GREEN
+                + formatNumber(plugin.getCreativeInventorySyncGuard()
+                .getInventoryResyncs()));
+
+        sender.sendMessage(ChatColor.GOLD + "=== Restauration chunks ===");
+        sender.sendMessage(PREFIX + "Chunks: " + ChatColor.YELLOW
+                + formatNumber(plugin.getChunkRestoreProcessor().getChunksCompleted())
+                + ChatColor.GRAY + " terminés / " + ChatColor.YELLOW
+                + formatNumber(plugin.getChunkRestoreProcessor().getPendingChunkCount())
+                + ChatColor.GRAY + " en attente");
+        sender.sendMessage(PREFIX + "Entités inspectées: " + ChatColor.YELLOW
+                + formatNumber(plugin.getChunkRestoreProcessor().getEntitiesInspected())
+                + ChatColor.GRAY + " | restaurées: " + ChatColor.GREEN
+                + formatNumber(plugin.getChunkRestoreProcessor().getItemsRestored())
+                + ChatColor.GRAY + " items, " + ChatColor.GREEN
+                + formatNumber(plugin.getChunkRestoreProcessor().getMobsRestored())
+                + ChatColor.GRAY + " mobs");
+        sender.sendMessage(PREFIX + "Pic de file chunks: " + ChatColor.YELLOW
+                + formatNumber(plugin.getChunkRestoreProcessor().getMaximumPending())
+                + ChatColor.GRAY + " | abandonnés: "
+                + (plugin.getChunkRestoreProcessor().getChunksDiscarded() == 0L
+                ? ChatColor.GREEN : ChatColor.YELLOW)
+                + formatNumber(plugin.getChunkRestoreProcessor().getChunksDiscarded()));
         
         // Stats mobs
         int mobStacks = plugin.getMobRegistry().size();
         long totalMobs = plugin.getMobRegistry().getTotalAmount();
         sender.sendMessage(PREFIX + "Mobs stackés: " + ChatColor.YELLOW + mobStacks + " stacks");
         sender.sendMessage(PREFIX + "Total mobs virtuels: " + ChatColor.YELLOW + formatNumber(totalMobs));
+        sender.sendMessage(ChatColor.GOLD + "=== KSpawner direct ===");
+        sender.sendMessage(PREFIX + "Spawns absorbés: " + ChatColor.GREEN
+                + formatNumber(plugin.getMobStackService().getDirectSpawnsAbsorbed())
+                + ChatColor.GRAY + " | mobs ajoutés: " + ChatColor.GREEN
+                + formatNumber(plugin.getMobStackService().getDirectMobsAbsorbed()));
+        sender.sendMessage(PREFIX + "Retours au spawn normal: " + ChatColor.YELLOW
+                + formatNumber(plugin.getMobStackService().getDirectFallbacks())
+                + ChatColor.GRAY + " | NBT en attente: " + ChatColor.YELLOW
+                + formatNumber(plugin.getMobStackService().getPendingDirectPersistenceCount()));
+        sender.sendMessage(PREFIX + "Écritures NBT regroupées: " + ChatColor.GREEN
+                + formatNumber(plugin.getMobStackService().getDirectPersistenceWrites()));
+        sender.sendMessage(PREFIX + "Fusion périodique: " + ChatColor.YELLOW
+                + formatNumber(plugin.getMobStackService().getPeriodicStacksInspected())
+                + ChatColor.GRAY + " stacks inspectés / " + ChatColor.YELLOW
+                + formatNumber(plugin.getMobStackService().getPeriodicRuns())
+                + ChatColor.GRAY + " passages");
+        sender.sendMessage(PREFIX + "Arrêts sur budget: " + ChatColor.YELLOW
+                + formatNumber(plugin.getMobStackService().getPeriodicBudgetStops())
+                + ChatColor.GRAY + " | pire passage interne: " + ChatColor.YELLOW
+                + String.format("%.3fms", plugin.getMobStackService().getPeriodicMaxRunMillis()));
         
         // Économies d'entités
         long savedEntities = (totalItems - itemStacks) + (totalMobs - mobStacks);
@@ -112,6 +204,12 @@ public class KStackerCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(ChatColor.GOLD + "=== Hooks ===");
         sender.sendMessage(PREFIX + "WorldGuard: " + getStatusColor(plugin.getWorldGuardHook().isEnabled()));
         sender.sendMessage(PREFIX + "ClearLag: " + getStatusColor(plugin.getClearlagHook() != null && plugin.getClearlagHook().isEnabled()));
+        sender.sendMessage(PREFIX + "KHope direct-drop: " + getStatusColor(
+                plugin.getKHopeDirectDropBridge() != null
+                        && plugin.getKHopeDirectDropBridge().isRegistered()));
+        sender.sendMessage(PREFIX + "Inspecteur NMS direct-drop: " + getStatusColor(
+                plugin.getRawSimpleItemInspector() != null
+                        && plugin.getRawSimpleItemInspector().isAvailable()));
         sender.sendMessage(PREFIX + "NMS (" + plugin.getNmsHandler().getVersion() + "): " + getStatusColor(plugin.getNmsHandler().isSupported()));
     }
 

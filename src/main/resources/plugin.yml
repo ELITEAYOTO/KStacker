@@ -3,8 +3,6 @@ version: ${project.version}
 main: me.krunsh.kstacker.KStacker
 author: Krunsh
 description: Advanced item and mob stacking plugin optimized for performance
-api-version: 1.8
-
 softdepend:
   - WorldGuard
   - ClearLag

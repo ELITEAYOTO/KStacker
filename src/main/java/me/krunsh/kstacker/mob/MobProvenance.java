@@ -1,5 +1,9 @@
 package me.krunsh.kstacker.mob;
 
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+
 import org.bukkit.entity.Creeper;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.metadata.FixedMetadataValue;
@@ -13,16 +17,27 @@ public final class MobProvenance {
     public static final String KSPAWNER_NBT_SOURCE = "KSpawnerSource";
     public static final String KSPAWNER_META_SOURCE = "kspawner-source";
     public static final String KSPAWNER_META_PASSIVE = "kspawner-passive";
+    private static final Map<LivingEntity, Boolean> KSPAWNER_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<LivingEntity, Boolean>());
 
     private MobProvenance() {}
 
     public static boolean isKSpawnerMob(LivingEntity mob) {
         if (mob == null) return false;
-        if (mob.hasMetadata(KSPAWNER_META_SOURCE)) return true;
+        if (mob.hasMetadata(KSPAWNER_META_SOURCE)) {
+            KSPAWNER_CACHE.put(mob, Boolean.TRUE);
+            return true;
+        }
+        Boolean cached = KSPAWNER_CACHE.get(mob);
+        if (cached != null) return cached;
         try {
             NBTEntity nbt = new NBTEntity(mob);
-            return nbt.hasKey(KSPAWNER_NBT_SOURCE) && nbt.getBoolean(KSPAWNER_NBT_SOURCE);
+            boolean result = nbt.hasKey(KSPAWNER_NBT_SOURCE)
+                    && nbt.getBoolean(KSPAWNER_NBT_SOURCE);
+            KSPAWNER_CACHE.put(mob, result);
+            return result;
         } catch (Throwable ignored) {
+            KSPAWNER_CACHE.put(mob, Boolean.FALSE);
             return false;
         }
     }
@@ -36,6 +51,7 @@ public final class MobProvenance {
         if (mob == null || owner == null) return;
         mob.setMetadata(KSPAWNER_META_SOURCE, new FixedMetadataValue(owner, Boolean.TRUE));
         mob.setMetadata(KSPAWNER_META_PASSIVE, new FixedMetadataValue(owner, Boolean.TRUE));
+        KSPAWNER_CACHE.put(mob, Boolean.TRUE);
         try {
             new NBTEntity(mob).setBoolean(KSPAWNER_NBT_SOURCE, true);
         } catch (Throwable ignored) {

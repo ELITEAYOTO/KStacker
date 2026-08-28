@@ -4,6 +4,7 @@ import de.tr7zw.changeme.nbtapi.NBTItem;
 import me.krunsh.kstacker.KStacker;
 import me.krunsh.kstacker.config.ConfigManager;
 import org.bukkit.Material;
+import org.bukkit.entity.Item;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
@@ -34,6 +35,45 @@ public class ItemMergeLogic {
     }
 
     /**
+     * Validation ultra-legere d'un material simple produit par le serveur.
+     *
+     * Contrairement a canStack(ItemStack), aucun ItemStack/NBT temporaire
+     * n'est necessaire sur ce premier filtre du direct-drop.
+     */
+    public boolean canStackSimple(Material material, short data) {
+        if (material == null || material == Material.AIR
+                || material == Material.MOB_SPAWNER) {
+            return false;
+        }
+
+        if (config.isItemBlacklisted(material)) {
+            return false;
+        }
+
+        if (!config.isItemAllowedByCustomStackSizes(material, data, null)) {
+            return false;
+        }
+
+        return !config.isAutoBlacklistDurability()
+                || material.getMaxDurability() <= 0;
+    }
+
+    /**
+     * Identite stricte d'un drop vanilla/simple.
+     *
+     * Autorise uniquement les tags internes ignores par KStacker
+     * (notamment kstacker-amount). Tout CIT, enchantement, display/lore ou
+     * autre NBT custom force le fallback sur le chemin normal.
+     */
+    public boolean isSimpleIdentity(Item item,
+                                    Material material,
+                                    short data) {
+        RawSimpleItemInspector inspector = plugin.getRawSimpleItemInspector();
+        return inspector != null
+                && inspector.isSimpleIdentity(item, material, data);
+    }
+
+    /**
      * Vérifie si un item peut être stacké (non blacklisté)
      */
     public boolean canStack(ItemStack item) {
@@ -57,7 +97,16 @@ public class ItemMergeLogic {
         // Détection CIT (sparrowmc-item) : les items CIT identifiés par NBT
         // doivent toujours pouvoir se stacker entre eux, peu importe leur
         // durability/enchant/meta (le tag NBT est la source de vérité).
-        boolean isCitItem = hasCitTag(item);
+        String citId = readCitId(item);
+        boolean isCitItem = citId != null;
+
+        // Mode liste stricte : aucune valeur implicite n'est créée. Seuls les
+        // MATERIAL, MATERIAL:DATA ou identifiants CIT présents dans values
+        // peuvent entrer dans KStacker.
+        if (!config.isItemAllowedByCustomStackSizes(
+                mat, item.getDurability(), citId)) {
+            return false;
+        }
 
         // 2. Auto-blacklist: items avec durabilité (outils, armures)
         if (!isCitItem && config.isAutoBlacklistDurability() && mat.getMaxDurability() > 0) {
@@ -90,15 +139,15 @@ public class ItemMergeLogic {
     /**
      * Vrai si l'item porte la clé NBT CIT configurée (par défaut sparrowmc-item).
      */
-    private boolean hasCitTag(ItemStack item) {
-        if (!config.isCitEnabled()) return false;
+    private String readCitId(ItemStack item) {
+        if (!config.isCitEnabled()) return null;
         String tag = config.getCitNbtTag();
-        if (tag == null || tag.isEmpty()) return false;
+        if (tag == null || tag.isEmpty()) return null;
         try {
             NBTItem nbtItem = new NBTItem(item);
-            return nbtItem.hasKey(tag);
+            return nbtItem.hasKey(tag) ? nbtItem.getString(tag) : null;
         } catch (Exception ignored) {
-            return false;
+            return null;
         }
     }
 

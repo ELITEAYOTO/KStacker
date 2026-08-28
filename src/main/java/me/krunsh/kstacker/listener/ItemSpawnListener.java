@@ -27,6 +27,7 @@ public class ItemSpawnListener implements Listener {
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onItemSpawn(ItemSpawnEvent event) {
+        if (!plugin.getConfigManager().isItemStackingEnabled()) return;
         Item item = event.getEntity();
         
         // Vérifier si c'est un monde autorisé

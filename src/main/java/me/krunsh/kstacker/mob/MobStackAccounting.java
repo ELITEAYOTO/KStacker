@@ -11,6 +11,11 @@ final class MobStackAccounting {
         return total <= maximum ? (int) total : target;
     }
 
+    static boolean canAbsorbAll(int target, int amount, int maximum) {
+        return target > 0 && amount > 0 && maximum > 0
+                && target <= maximum - amount;
+    }
+
     static int remainingAfterKills(int current, int killed) {
         if (current <= 0) return 0;
         if (killed <= 0) return current;

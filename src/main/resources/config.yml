@@ -18,11 +18,38 @@ items:
   # Activer le stacking d'items
   enabled: true
   
-  # Rayon de merge en blocs
+  # Rayon de merge en blocs pour les EntityItem ordinaires
   merge-radius: 5
+
+  # Fast-path KHopeSpigot reserve aux tranches de pasteque (melon air-drop).
+  # Quand un stack compatible existe, la quantite peut etre absorbee sans
+  # creer d'EntityItem intermediaire ni declencher ItemSpawnEvent.
+  direct-drop:
+    # Activation explicite obligatoire. Une ancienne config sans cette cle
+    # conserve toujours le chemin EntityItem normal.
+    enabled: true
+
+    # -1 = reutilise items.merge-radius
+    #  0 = uniquement la position exacte
+    # >0 = rayon specifique aux direct-drops
+    merge-radius: -1
   
-  # Stack maximum (0 = illimité)
-  max-stack-size: 0
+  # Limite générale de chaque stack logique d'items (0 = illimité)
+  max-stack-size: 2000
+
+  # Limites custom et, si demandé, liste blanche des seuls items stackables.
+  # enabled: false = ignore entièrement cette section et applique max-stack-size.
+  # only-listed: true = seuls les items présents dans values sont stackés.
+  # Une liste values vide ne contient AUCUNE valeur cachée/par défaut.
+  # Priorité : identifiant CIT sparrowmc-item, MATERIAL:DATA, puis MATERIAL.
+  # En 1.8, MELON = tranche de pastèque et POPPY = RED_ROSE:0.
+  custom-stack-sizes:
+    enabled: true
+    only-listed: true
+    values:
+      MELON: 3200
+      POPPY: 200
+      azurite_sword: 10
   
   # Format d'affichage au sol
   # {item} = nom de l'item ou CIT
@@ -108,8 +135,19 @@ mobs:
   # Rayon de merge en blocs
   merge-radius: 10
   
-  # Stack maximum par entité
-  max-stack-size: 500
+  # Limite générale de chaque stack logique de mobs
+  max-stack-size: 2000
+
+  # Limites custom et, si demandé, liste blanche des seuls mobs stackables.
+  # enabled: false = ignore entièrement cette section et applique max-stack-size.
+  # only-listed: true = seuls les types présents dans values sont stackés.
+  # Une liste values vide signifie donc : aucun mob stacké.
+  custom-stack-sizes:
+    enabled: true
+    only-listed: true
+    values:
+      BLAZE: 500
+      COW: 100
   
   # Format d'affichage au-dessus du mob
   # {mob} = type de mob
@@ -119,6 +157,19 @@ mobs:
   # Désactiver l'IA des mobs stackés
   # Ils restent immobiles et n'attaquent pas
   disable-ai: true
+
+  # Comportement lorsqu'une unité d'un stack est tuée
+  kill-behavior:
+    # Sneak n'accélère jamais la mort du stack. Un coup normal retire 1 mob ;
+    # seul ExtraKill (section hooks) peut en retirer plusieurs.
+    # Le représentant restant garde sa position pendant une très courte fenêtre
+    # après chaque mort. Hors de cette fenêtre, les poussées vanilla fonctionnent.
+    keep-representative-position: true
+    # 4 ticks = 0,20 seconde. Les frappes répétées prolongent la même ancre.
+    representative-anchor-ticks: 4
+    # Cache le mob serveur temporaire utilisé pour produire drops et XP vanilla.
+    # Supprime son animation et ses particules blanches de mort.
+    hide-temporary-mob-effects: true
   
   # Comportement de merge
   merge:
@@ -211,6 +262,12 @@ regions:
 #                          INTÉGRATIONS
 # ═══════════════════════════════════════════════════════════════════════════
 integrations:
+  # KSpawner peut ajouter un spawn directement à un représentant compatible.
+  # Si le pont est absent, désactivé, plein ou incompatible, le spawn normal
+  # est conservé : aucune quantité n'est partiellement absorbée.
+  kspawner-mob-stack:
+    enabled: true
+
   
   # === ClearLag ===
   clearlag:
@@ -233,6 +290,15 @@ integrations:
     # Évite les conflits avec MvInventories (20 ticks = 1 seconde)
     # Mettre 0 pour désactiver
     world-change-delay: 20
+
+  # === Synchronisation inventaire créatif 1.8 ===
+  # Après un ramassage KStacker, le client créatif peut renvoyer un ancien
+  # contenu de slot au serveur. Cette courte fenêtre refuse uniquement ces
+  # changements tardifs et renvoie l'état serveur autoritaire.
+  creative-inventory-sync:
+    enabled: true
+    # Durée de protection après un ramassage KStacker (ticks).
+    guard-ticks: 3
 
 # ═══════════════════════════════════════════════════════════════════════════
 #                          HOOKS PLUGINS
@@ -257,3 +323,38 @@ performance:
   # Maximum de merges par tick (évite les lag spikes)
   # Pour serveur 1000+ joueurs, recommandé: 50-100
   max-merges-per-tick: 50
+
+  # Chaque file possède une borne de taille, un nombre maximal d'entités
+  # inspectées et son propre budget temps. En surcharge, l'entité reste vanilla :
+  # aucune suppression ni perte d'item/mob n'est autorisée.
+  spawn-queue:
+    max-items-per-tick: 96
+    max-mobs-per-tick: 48
+    max-pending-items: 8192
+    max-pending-mobs: 4096
+    item-time-budget-ms: 1.5
+    mob-time-budget-ms: 1.0
+
+  # La passe périodique ne parcourt plus tous les stacks d'un seul coup.
+  # Elle reprend où elle s'est arrêtée aux exécutions suivantes.
+  mob-periodic-merge:
+    max-stacks-inspected-per-run: 24
+    time-budget-ms: 2.0
+
+  # Bornes du chemin KSpawner -> stack de mobs. Les compteurs sont engagés
+  # immédiatement ; le NBT est regroupé puis écrit progressivement.
+  direct-mob-stack:
+    max-absorptions-per-tick: 256
+    max-persisted-stacks-per-tick: 24
+    persistence-time-budget-ms: 1.0
+
+  # Restauration progressive des stacks au chargement des chunks.
+  # Le chunk est lu une seule fois, puis son contenu est traité par tranches.
+  chunk-restore:
+    # Nombre maximal d'entités inspectées pendant un tick.
+    max-entities-per-tick: 48
+    # Nombre maximal de nouveaux chunks dont la liste d'entités est ouverte
+    # pendant un tick. Le budget temps ci-dessous reste prioritaire.
+    max-chunks-started-per-tick: 8
+    # Budget temps maximal de restauration par tick, en millisecondes.
+    time-budget-ms: 2.0

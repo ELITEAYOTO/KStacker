@@ -3,6 +3,7 @@ package me.krunsh.kstacker.nms;
 import me.krunsh.kstacker.KStacker;
 import org.bukkit.entity.LivingEntity;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
@@ -22,6 +23,12 @@ public class NMSHandler_v1_8_R3 implements NMSHandler {
     private Field targetSelectorField;
     private Field goalListField;
     private Class<?> entityInsentientClass;
+    private Method entityGetIdMethod;
+    private Field entityWorldField;
+    private Method worldGetTrackerMethod;
+    private Method trackerBroadcastMethod;
+    private Constructor<?> destroyPacketConstructor;
+    private boolean temporaryEntityHidingSupported;
 
     public NMSHandler_v1_8_R3(KStacker plugin) {
         this.plugin = plugin;
@@ -44,6 +51,7 @@ public class NMSHandler_v1_8_R3 implements NMSHandler {
             
             // Load classes
             Class<?> craftLivingEntityClass = Class.forName(craftPackage + ".CraftLivingEntity");
+            Class<?> nmsEntityClass = Class.forName(nmsPackage + ".Entity");
             entityInsentientClass = Class.forName(nmsPackage + ".EntityInsentient");
             Class<?> pathfinderGoalSelectorClass = Class.forName(nmsPackage + ".PathfinderGoalSelector");
             
@@ -78,9 +86,11 @@ public class NMSHandler_v1_8_R3 implements NMSHandler {
             if (goalListField != null) {
                 goalListField.setAccessible(true);
             }
+
+            initTemporaryEntityHiding(nmsPackage, nmsEntityClass);
             
             supported = true;
-            plugin.getLogger().info("[NMS] Handler " + version + " initialisé");
+            plugin.debug("[NMS] Handler " + version + " initialisé");
             
         } catch (ClassNotFoundException e) {
             plugin.getLogger().warning("[NMS] Classes NMS non trouvées - version incompatible");
@@ -91,6 +101,30 @@ public class NMSHandler_v1_8_R3 implements NMSHandler {
         } catch (Exception e) {
             plugin.getLogger().warning("[NMS] Erreur d'initialisation: " + e.getMessage());
             supported = false;
+        }
+    }
+
+    private void initTemporaryEntityHiding(String nmsPackage,
+                                           Class<?> nmsEntity) {
+        try {
+            Class<?> packetClass = Class.forName(nmsPackage + ".Packet");
+            Class<?> destroyPacketClass = Class.forName(
+                    nmsPackage + ".PacketPlayOutEntityDestroy");
+            Class<?> worldServerClass = Class.forName(nmsPackage + ".WorldServer");
+            Class<?> entityTrackerClass = Class.forName(nmsPackage + ".EntityTracker");
+
+            entityGetIdMethod = nmsEntity.getMethod("getId");
+            entityWorldField = nmsEntity.getField("world");
+            worldGetTrackerMethod = worldServerClass.getMethod("getTracker");
+            trackerBroadcastMethod = entityTrackerClass.getMethod(
+                    "a", nmsEntity, packetClass);
+            destroyPacketConstructor = destroyPacketClass.getConstructor(int[].class);
+            temporaryEntityHidingSupported = true;
+        } catch (Throwable failure) {
+            temporaryEntityHidingSupported = false;
+            plugin.getLogger().warning(
+                    "[NMS] Masquage des mobs temporaires indisponible: "
+                    + failure.getClass().getSimpleName() + ": " + failure.getMessage());
         }
     }
 
@@ -119,6 +153,28 @@ public class NMSHandler_v1_8_R3 implements NMSHandler {
     public void enableAI(LivingEntity entity) {
         if (!supported) return;
         // Cannot easily restore AI - mob would need to be respawned
+    }
+
+    @Override
+    public boolean hideTemporaryEntity(LivingEntity entity) {
+        if (!temporaryEntityHidingSupported || entity == null) return false;
+
+        try {
+            Object nmsEntity = getHandleMethod.invoke(entity);
+            int entityId = ((Number) entityGetIdMethod.invoke(nmsEntity)).intValue();
+            Object packet = destroyPacketConstructor.newInstance(
+                    (Object) new int[] { entityId });
+            Object nmsWorld = entityWorldField.get(nmsEntity);
+            Object tracker = worldGetTrackerMethod.invoke(nmsWorld);
+            trackerBroadcastMethod.invoke(tracker, nmsEntity, packet);
+            return true;
+        } catch (Throwable failure) {
+            temporaryEntityHidingSupported = false;
+            plugin.getLogger().warning(
+                    "[NMS] Masquage des mobs temporaires désactivé après erreur: "
+                    + failure.getClass().getSimpleName() + ": " + failure.getMessage());
+            return false;
+        }
     }
 
     /**

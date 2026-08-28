@@ -17,24 +17,29 @@ import org.bukkit.metadata.FixedMetadataValue;
 import de.tr7zw.changeme.nbtapi.NBTItem;
 import me.krunsh.kstacker.KStacker;
 import me.krunsh.kstacker.config.ConfigManager;
+import me.krunsh.kstacker.mob.MobKillPolicy;
 import me.krunsh.kstacker.mob.MobSnapshot;
+import me.krunsh.kstacker.mob.MobKillAnchorGuard;
 import me.krunsh.kstacker.mob.MobStackService;
 
 /**
  * Intercepte les degats letaux sur un mob stacke (stack > 1) AVANT que le mob ne meure.
  * Comportement WildStacker-like :
  *   - 1 kill normal : decrement du stack (50 -> 49), drop loot/XP d'1 mob vanilla via un ghost.
- *   - Shift + kill (joueur sneaking) : tue tout le stack, drops/XP multiplies par le count.
+ *   - Sneak ne modifie jamais le nombre tue.
+ *   - ExtraKill peut retirer plusieurs unites et produit les gains de chaque unite.
  * Le mob original ne meurt jamais visuellement, sa sante est restauree au max.
  */
 public class MobLethalDamageListener implements Listener {
 
     private final KStacker plugin;
     private final MobStackService stackService;
+    private final MobKillAnchorGuard anchorGuard;
 
     public MobLethalDamageListener(KStacker plugin) {
         this.plugin = plugin;
         this.stackService = plugin.getMobStackService();
+        this.anchorGuard = new MobKillAnchorGuard(plugin);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -64,23 +69,23 @@ public class MobLethalDamageListener implements Listener {
 
         // Coup letal sur stack > 1 : on intercepte
         event.setCancelled(true);
+        final Location representativeAnchor = mob.getLocation().clone();
 
-        // Detection du killer + shift-kill
+        // Detection du killer. La posture du joueur n'influence jamais le compteur.
         Player killer = null;
-        boolean shiftKill = false;
         if (event instanceof EntityDamageByEntityEvent) {
             Entity damager = ((EntityDamageByEntityEvent) event).getDamager();
             if (damager instanceof Player) {
                 killer = (Player) damager;
-                shiftKill = killer.isSneaking();
             }
         }
 
-        int killedCount = shiftKill ? count : 1;
+        int extraKillLevel = 0;
+        int fixedKillsPerHit = 0;
 
         // Hook Kenchantement / Extra-Kill : si l'arme du joueur porte le NBT,
         // on tue (level + 1) ou fixed-kills-per-hit mobs d'un seul coup.
-        if (!shiftKill && killer != null) {
+        if (killer != null) {
             ConfigManager cm = plugin.getConfigManager();
             if (cm != null && cm.isExtraKillEnabled()) {
                 String tag = cm.getExtraKillNbtTag();
@@ -93,12 +98,11 @@ public class MobLethalDamageListener implements Listener {
                                 int level = 0;
                                 try { level = n.getInteger(tag); } catch (Throwable ignored) {}
                                 if (level <= 0) {
-                                    try { if (n.getBoolean(tag)) level = 1; } catch (Throwable ignored) {}
+                                try { if (n.getBoolean(tag)) level = 1; } catch (Throwable ignored) {}
                                 }
                                 if (level > 0) {
-                                    int fixed = cm.getExtraKillFixed();
-                                    int kills = fixed > 0 ? fixed : (level + 1);
-                                    if (kills > 1) killedCount = Math.min(kills, count);
+                                    extraKillLevel = level;
+                                    fixedKillsPerHit = cm.getExtraKillFixed();
                                 }
                             }
                         } catch (Throwable ignored) {}
@@ -106,6 +110,7 @@ public class MobLethalDamageListener implements Listener {
                 }
             }
         }
+        int killedCount = MobKillPolicy.killsForHit(count, extraKillLevel, fixedKillsPerHit);
 
         // Spawn d'un ghost pour produire les drops/XP vanilla via un EntityDeathEvent reel
         Location loc = mob.getLocation();
@@ -131,6 +136,13 @@ public class MobLethalDamageListener implements Listener {
         // Recopier les attributs du mob original (age, couleur, taille, profession, ...)
         MobSnapshot.capture(mob).applyTo(ghost);
 
+        // Le ghost doit rester un mécanisme serveur (drops, XP et événements),
+        // jamais une seconde entité visible avec animation/particules de mort.
+        if (plugin.getConfigManager().isMobHideGhostEffects()
+                && plugin.getNmsHandler() != null) {
+            plugin.getNmsHandler().hideTemporaryEntity(ghost);
+        }
+
         // Tuer le ghost en propageant le killer pour le credit (mcMMO, stats, etc.)
         double lethal = ghost.getMaxHealth() * 100.0;
         try {
@@ -148,8 +160,8 @@ public class MobLethalDamageListener implements Listener {
             if (ghost.isValid()) ghost.remove();
         }
 
-        if (shiftKill || killedCount >= count) {
-            // Instakill complet (shift OU extra-kill couvre tout le stack) :
+        if (killedCount >= count) {
+            // ExtraKill couvre les dernières unités du stack :
             // on supprime le stack et l'entite originale.
             stackService.cleanupStack(mob);
             mob.remove();
@@ -160,8 +172,15 @@ public class MobLethalDamageListener implements Listener {
             // + restauration de la sante du mob original.
             stackService.decrementStackBy(mob, killedCount);
             mob.setHealth(mob.getMaxHealth());
+            if (plugin.getConfigManager().isMobKeepRepresentativePosition()) {
+                anchorGuard.hold(
+                        mob,
+                        representativeAnchor,
+                        plugin.getConfigManager().getMobRepresentativeAnchorTicks());
+            }
             plugin.debug("[Mobs] Kill " + killedCount + " dans stack " + type + " " + count
                     + " -> " + (count - killedCount));
         }
     }
+
 }

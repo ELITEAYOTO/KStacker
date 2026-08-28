@@ -5,3 +5,9 @@
 *.class
 *.log
 dependency-reduced-pom.xml
+/libs/
+*.jar
+hs_err_pid*
+.classpath
+.project
+.settings/

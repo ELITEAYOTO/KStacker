@@ -6,11 +6,26 @@
 
     <groupId>me.krunsh</groupId>
     <artifactId>Kstacker</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
 
     <name>KStacker</name>
     <description>Advanced item and mob stacking plugin optimized for performance - Spigot/Paper 1.8.8</description>
+    <url>https://github.com/ELITEAYOTO/KStacker</url>
+
+    <licenses>
+        <license>
+            <name>Proprietary - All Rights Reserved</name>
+            <url>https://github.com/ELITEAYOTO/KStacker/blob/main/LICENSE</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <scm>
+        <connection>scm:git:https://github.com/ELITEAYOTO/KStacker.git</connection>
+        <developerConnection>scm:git:https://github.com/ELITEAYOTO/KStacker.git</developerConnection>
+        <url>https://github.com/ELITEAYOTO/KStacker</url>
+    </scm>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -28,11 +43,6 @@
         <repository>
             <id>codemc-repo</id>
             <url>https://repo.codemc.org/repository/maven-public/</url>
-        </repository>
-        <!-- Vault repo -->
-        <repository>
-            <id>jitpack.io</id>
-            <url>https://jitpack.io</url>
         </repository>
     </repositories>
 
@@ -53,42 +63,6 @@
             <scope>compile</scope>
         </dependency>
         
-        <!-- WorldGuard (local) -->
-        <dependency>
-            <groupId>com.sk89q</groupId>
-            <artifactId>worldguard</artifactId>
-            <version>6.1</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/libs/WorldGuard.jar</systemPath>
-        </dependency>
-        
-        <!-- ClearLag (local) -->
-        <dependency>
-            <groupId>me.minebuilders</groupId>
-            <artifactId>clearlag</artifactId>
-            <version>3.2.2</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/libs/Clearlag.jar</systemPath>
-        </dependency>
-        
-        <!-- Multiverse-Core (local) -->
-        <dependency>
-            <groupId>com.onarandombox.multiversecore</groupId>
-            <artifactId>Multiverse-Core</artifactId>
-            <version>2.5.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/libs/Multiverse-Core-2.5.0.jar</systemPath>
-        </dependency>
-        
-        <!-- Multiverse-Inventories (local) -->
-        <dependency>
-            <groupId>com.onarandombox.multiverseinventories</groupId>
-            <artifactId>Multiverse-Inventories</artifactId>
-            <version>2.5.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/libs/Multiverse-Inventories-2.5.0-SNAPSHOT (1).jar</systemPath>
-        </dependency>
-
         <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
@@ -127,13 +101,17 @@
                             <goal>shade</goal>
                         </goals>
                         <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
                             <relocations>
                                 <relocation>
                                     <pattern>de.tr7zw.changeme.nbtapi</pattern>
                                     <shadedPattern>me.krunsh.kstacker.nbtapi</shadedPattern>
                                 </relocation>
                             </relocations>
-                            <minimizeJar>true</minimizeJar>
+                            <!-- NBT-API découvre certaines classes par réflexion. Les onze
+                                 classes économisées par minimizeJar ne valent pas le risque
+                                 d'un JAR incomplet au runtime. -->
+                            <minimizeJar>false</minimizeJar>
                         </configuration>
                     </execution>
                 </executions>

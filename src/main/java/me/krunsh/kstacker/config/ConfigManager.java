@@ -28,7 +28,12 @@ public class ConfigManager {
     // Items
     private boolean itemStackingEnabled;
     private int itemMergeRadius;
+    private boolean itemDirectDropEnabled;
+    private int itemDirectDropMergeRadius;
     private long itemMaxStackSize;
+    private boolean itemCustomStackSizesEnabled;
+    private boolean itemCustomStackSizesOnlyListed;
+    private Map<String, Long> itemCustomStackSizes;
     private String itemDisplayFormat;
     private boolean autoBlacklistDurability;
     private boolean autoBlacklistEnchanted;
@@ -44,12 +49,19 @@ public class ConfigManager {
     private boolean mobStackingEnabled;
     private int mobMergeRadius;
     private int mobMaxStackSize;
+    private boolean mobCustomStackSizesEnabled;
+    private boolean mobCustomStackSizesOnlyListed;
+    private Map<String, Integer> mobCustomStackSizes;
     private String mobDisplayFormat;
     private boolean mobDisableAI;
+    private boolean mobKeepRepresentativePosition;
+    private int mobRepresentativeAnchorTicks;
+    private boolean mobHideGhostEffects;
     private boolean mobSmallToLarge;
     private int mobMergeCheckInterval;
     private boolean mobChunkWideMerge;
     private int mobChunkWideRadius;
+    private boolean kSpawnerDirectMobStackEnabled;
     // Hook Kenchantement / Extra-Kill
     private boolean extraKillEnabled;
     private String extraKillNbtTag;
@@ -77,9 +89,25 @@ public class ConfigManager {
     private boolean clearlagProtectItems;
     private boolean clearlagBlockArtificialDamage;
     private int mvInventoriesDelay;
+    private boolean creativeInventorySyncEnabled;
+    private int creativeInventoryGuardTicks;
     
     // Performance
     private int maxMergesPerTick;
+    private int spawnMaxItemsPerTick;
+    private int spawnMaxMobsPerTick;
+    private int spawnMaxPendingItems;
+    private int spawnMaxPendingMobs;
+    private long spawnItemTimeBudgetNanos;
+    private long spawnMobTimeBudgetNanos;
+    private int mobPeriodicMaxStacksPerRun;
+    private long mobPeriodicTimeBudgetNanos;
+    private int directMobMaxAbsorptionsPerTick;
+    private int directMobMaxPersistedStacksPerTick;
+    private long directMobPersistenceTimeBudgetNanos;
+    private int chunkRestoreMaxEntitiesPerTick;
+    private int chunkRestoreMaxChunksStartedPerTick;
+    private long chunkRestoreTimeBudgetNanos;
 
     public ConfigManager(KStacker plugin) {
         this.plugin = plugin;
@@ -99,9 +127,18 @@ public class ConfigManager {
         
         // === ITEMS ===
         itemStackingEnabled = config.getBoolean("items.enabled", true);
-        itemMergeRadius = config.getInt("items.merge-radius", 5);
+        itemMergeRadius = Math.max(0, config.getInt("items.merge-radius", 5));
+        itemDirectDropEnabled = readDirectDropEnabled(config);
+        itemDirectDropMergeRadius = sanitizeDirectDropMergeRadius(
+                config.getInt("items.direct-drop.merge-radius", -1));
         itemMaxStackSize = config.getLong("items.max-stack-size", 0);
         if (itemMaxStackSize <= 0) itemMaxStackSize = Long.MAX_VALUE;
+        itemCustomStackSizesEnabled = config.getBoolean(
+                "items.custom-stack-sizes.enabled", false);
+        itemCustomStackSizesOnlyListed = config.getBoolean(
+                "items.custom-stack-sizes.only-listed", false);
+        itemCustomStackSizes = readItemStackSizes(config.getConfigurationSection(
+                "items.custom-stack-sizes.values"));
         itemDisplayFormat = color(config.getString("items.display-format", "&b{item} &7x&e{amount_formatted}"));
         
         // Auto-blacklist
@@ -146,9 +183,21 @@ public class ConfigManager {
         // === MOBS ===
         mobStackingEnabled = config.getBoolean("mobs.enabled", true);
         mobMergeRadius = config.getInt("mobs.merge-radius", 10);
-        mobMaxStackSize = config.getInt("mobs.max-stack-size", 500);
+        mobMaxStackSize = Math.max(1, config.getInt("mobs.max-stack-size", 500));
+        mobCustomStackSizesEnabled = config.getBoolean(
+                "mobs.custom-stack-sizes.enabled", false);
+        mobCustomStackSizesOnlyListed = config.getBoolean(
+                "mobs.custom-stack-sizes.only-listed", false);
+        mobCustomStackSizes = readMobStackSizes(config.getConfigurationSection(
+                "mobs.custom-stack-sizes.values"));
         mobDisplayFormat = color(config.getString("mobs.display-format", "&c{mob} &7x&e{count}"));
         mobDisableAI = config.getBoolean("mobs.disable-ai", true);
+        mobKeepRepresentativePosition = config.getBoolean(
+                "mobs.kill-behavior.keep-representative-position", true);
+        mobRepresentativeAnchorTicks = Math.max(1, Math.min(20, config.getInt(
+                "mobs.kill-behavior.representative-anchor-ticks", 4)));
+        mobHideGhostEffects = config.getBoolean(
+                "mobs.kill-behavior.hide-temporary-mob-effects", true);
         
         // Merge behavior
         mobSmallToLarge = config.getBoolean("mobs.merge.small-to-large", true);
@@ -159,6 +208,8 @@ public class ConfigManager {
         // les UUID du chunkCache du registry.
         mobChunkWideMerge = config.getBoolean("mobs.merge.chunk-wide", true);
         mobChunkWideRadius = Math.max(0, config.getInt("mobs.merge.chunk-wide-radius", 1));
+        kSpawnerDirectMobStackEnabled = config.getBoolean(
+                "integrations.kspawner-mob-stack.enabled", true);
 
         // Hook Kenchantement / Extra-Kill : lit le NBT de l'arme du killer.
         // Si tag present -> killedCount = (fixed-kills-per-hit si > 0, sinon level+1).
@@ -203,9 +254,52 @@ public class ConfigManager {
         clearlagProtectItems = config.getBoolean("integrations.clearlag.protect-stacked-items", false);
         clearlagBlockArtificialDamage = config.getBoolean("integrations.clearlag.block-artificial-damage", true);
         mvInventoriesDelay = config.getInt("integrations.mv-inventories.world-change-delay", 3);
+        creativeInventorySyncEnabled = config.getBoolean(
+                "integrations.creative-inventory-sync.enabled", true);
+        creativeInventoryGuardTicks = Math.max(1, config.getInt(
+                "integrations.creative-inventory-sync.guard-ticks", 3));
         
         // === PERFORMANCE ===
-        maxMergesPerTick = config.getInt("performance.max-merges-per-tick", 30);
+        maxMergesPerTick = Math.max(1,
+                config.getInt("performance.max-merges-per-tick", 30));
+        spawnMaxItemsPerTick = Math.max(1, config.getInt(
+                "performance.spawn-queue.max-items-per-tick", 96));
+        spawnMaxMobsPerTick = Math.max(1, config.getInt(
+                "performance.spawn-queue.max-mobs-per-tick", 48));
+        spawnMaxPendingItems = Math.max(spawnMaxItemsPerTick, config.getInt(
+                "performance.spawn-queue.max-pending-items", 8192));
+        spawnMaxPendingMobs = Math.max(spawnMaxMobsPerTick, config.getInt(
+                "performance.spawn-queue.max-pending-mobs", 4096));
+        double spawnItemBudgetMs = Math.max(0.1D, config.getDouble(
+                "performance.spawn-queue.item-time-budget-ms", 1.5D));
+        double spawnMobBudgetMs = Math.max(0.1D, config.getDouble(
+                "performance.spawn-queue.mob-time-budget-ms", 1.0D));
+        spawnItemTimeBudgetNanos = Math.max(1L,
+                (long) (spawnItemBudgetMs * 1_000_000.0D));
+        spawnMobTimeBudgetNanos = Math.max(1L,
+                (long) (spawnMobBudgetMs * 1_000_000.0D));
+        mobPeriodicMaxStacksPerRun = Math.max(1, config.getInt(
+                "performance.mob-periodic-merge.max-stacks-inspected-per-run", 24));
+        double mobPeriodicBudgetMs = Math.max(0.1D, config.getDouble(
+                "performance.mob-periodic-merge.time-budget-ms", 2.0D));
+        mobPeriodicTimeBudgetNanos = Math.max(1L,
+                (long) (mobPeriodicBudgetMs * 1_000_000.0D));
+        directMobMaxAbsorptionsPerTick = Math.max(1, config.getInt(
+                "performance.direct-mob-stack.max-absorptions-per-tick", 256));
+        directMobMaxPersistedStacksPerTick = Math.max(1, config.getInt(
+                "performance.direct-mob-stack.max-persisted-stacks-per-tick", 24));
+        double directMobPersistenceBudgetMs = Math.max(0.1D, config.getDouble(
+                "performance.direct-mob-stack.persistence-time-budget-ms", 1.0D));
+        directMobPersistenceTimeBudgetNanos = Math.max(1L,
+                (long) (directMobPersistenceBudgetMs * 1_000_000.0D));
+        chunkRestoreMaxEntitiesPerTick = Math.max(1, config.getInt(
+                "performance.chunk-restore.max-entities-per-tick", 48));
+        chunkRestoreMaxChunksStartedPerTick = Math.max(1, config.getInt(
+                "performance.chunk-restore.max-chunks-started-per-tick", 8));
+        double chunkRestoreTimeBudgetMs = Math.max(0.1D, config.getDouble(
+                "performance.chunk-restore.time-budget-ms", 2.0D));
+        chunkRestoreTimeBudgetNanos = Math.max(1L,
+                (long) (chunkRestoreTimeBudgetMs * 1_000_000.0D));
         // Note: merge-cooldown, async-distance-calc, chunk-batch-size sont dépréciés
         // (optimisation batch processor intégrée)
         
@@ -222,6 +316,46 @@ public class ConfigManager {
      */
     private String color(String text) {
         return ChatColor.translateAlternateColorCodes('&', text);
+    }
+
+    private Map<String, Long> readItemStackSizes(ConfigurationSection section) {
+        Map<String, Long> result = new HashMap<>();
+        if (section == null) return result;
+        for (String key : section.getKeys(false)) {
+            long value = section.getLong(key, 0L);
+            if (value <= 0L) {
+                plugin.getLogger().warning(
+                        "Limite ignorée dans items.custom-stack-sizes.values: " + key
+                        + " (valeur attendue: entier positif)");
+                continue;
+            }
+            result.put(StackLimitResolver.normalize(key), value);
+        }
+        return result;
+    }
+
+    private Map<String, Integer> readMobStackSizes(ConfigurationSection section) {
+        Map<String, Integer> result = new HashMap<>();
+        if (section == null) return result;
+        for (String key : section.getKeys(false)) {
+            int value = section.getInt(key, 0);
+            String normalized = StackLimitResolver.normalize(key);
+            try {
+                EntityType.valueOf(normalized);
+            } catch (IllegalArgumentException unknownType) {
+                plugin.getLogger().warning(
+                        "Créature inconnue dans mobs.custom-stack-sizes.values: " + key);
+                continue;
+            }
+            if (value <= 0) {
+                plugin.getLogger().warning(
+                        "Limite ignorée dans mobs.custom-stack-sizes.values: " + key
+                        + " (valeur attendue: entier positif)");
+                continue;
+            }
+            result.put(normalized, value);
+        }
+        return result;
     }
     
     /**
@@ -269,6 +403,18 @@ public class ConfigManager {
     public boolean isNbtBlacklisted(String tag) {
         return itemNbtBlacklist.contains(tag);
     }
+
+    /** Cle absente, type invalide ou valeur false : fast-path desactive. */
+    static boolean readDirectDropEnabled(ConfigurationSection config) {
+        String path = "items.direct-drop.enabled";
+        return config != null
+                && config.isBoolean(path)
+                && config.getBoolean(path, false);
+    }
+
+    static int sanitizeDirectDropMergeRadius(int configured) {
+        return configured < -1 ? -1 : configured;
+    }
     
     // === GETTERS ===
 
@@ -278,7 +424,43 @@ public class ConfigManager {
     // Items
     public boolean isItemStackingEnabled() { return itemStackingEnabled; }
     public int getItemMergeRadius() { return itemMergeRadius; }
+    public boolean isItemDirectDropEnabled() { return itemDirectDropEnabled; }
+    public int getItemDirectDropMergeRadius() {
+        return itemDirectDropMergeRadius < 0 ? itemMergeRadius : itemDirectDropMergeRadius;
+    }
     public long getItemMaxStackSize() { return itemMaxStackSize; }
+    public long getItemMaxStackSize(Material material, short data, String citId) {
+        return StackLimitResolver.itemLimit(
+                itemMaxStackSize,
+                itemCustomStackSizesEnabled ? itemCustomStackSizes : null,
+                material == null ? null : material.name(),
+                data,
+                citId);
+    }
+    public boolean hasCustomItemStackSizes() {
+        return itemCustomStackSizesEnabled
+                && itemCustomStackSizes != null
+                && !itemCustomStackSizes.isEmpty();
+    }
+    public boolean isItemCustomStackSizesEnabled() {
+        return itemCustomStackSizesEnabled;
+    }
+    public boolean isItemCustomStackSizesOnlyListed() {
+        return itemCustomStackSizesEnabled && itemCustomStackSizesOnlyListed;
+    }
+    public boolean isItemAllowedByCustomStackSizes(Material material,
+                                                   short data,
+                                                   String citId) {
+        return !isItemCustomStackSizesOnlyListed()
+                || StackLimitResolver.hasItemLimit(
+                        itemCustomStackSizes,
+                        material == null ? null : material.name(),
+                        data,
+                        citId);
+    }
+    public int getCustomItemStackSizeCount() {
+        return itemCustomStackSizes == null ? 0 : itemCustomStackSizes.size();
+    }
     public String getItemDisplayFormat() { return itemDisplayFormat; }
     public boolean isAutoBlacklistDurability() { return autoBlacklistDurability; }
     public boolean isAutoBlacklistEnchanted() { return autoBlacklistEnchanted; }
@@ -311,8 +493,34 @@ public class ConfigManager {
     public boolean isMobStackingEnabled() { return mobStackingEnabled; }
     public int getMobMergeRadius() { return mobMergeRadius; }
     public int getMobMaxStackSize() { return mobMaxStackSize; }
+    public int getMobMaxStackSize(EntityType type) {
+        return StackLimitResolver.mobLimit(
+                mobMaxStackSize,
+                mobCustomStackSizesEnabled ? mobCustomStackSizes : null,
+                type == null ? null : type.name());
+    }
+    public boolean isMobCustomStackSizesEnabled() {
+        return mobCustomStackSizesEnabled;
+    }
+    public boolean isMobCustomStackSizesOnlyListed() {
+        return mobCustomStackSizesEnabled && mobCustomStackSizesOnlyListed;
+    }
+    public boolean isMobAllowedByCustomStackSizes(EntityType type) {
+        return !isMobCustomStackSizesOnlyListed()
+                || StackLimitResolver.hasMobLimit(
+                        mobCustomStackSizes,
+                        type == null ? null : type.name());
+    }
+    public int getCustomMobStackSizeCount() {
+        return mobCustomStackSizes == null ? 0 : mobCustomStackSizes.size();
+    }
     public String getMobDisplayFormat() { return mobDisplayFormat; }
     public boolean isMobDisableAI() { return mobDisableAI; }
+    public boolean isMobKeepRepresentativePosition() {
+        return mobKeepRepresentativePosition;
+    }
+    public int getMobRepresentativeAnchorTicks() { return mobRepresentativeAnchorTicks; }
+    public boolean isMobHideGhostEffects() { return mobHideGhostEffects; }
     public boolean isMobSmallToLarge() { return mobSmallToLarge; }
     public int getMobMergeCheckInterval() { return mobMergeCheckInterval; }
     public boolean isMobLootPerKill() { return mobLootPerKill; }
@@ -338,10 +546,41 @@ public class ConfigManager {
     public boolean isClearlagProtectItems() { return clearlagProtectItems; }
     public boolean isClearlagBlockArtificialDamage() { return clearlagBlockArtificialDamage; }
     public int getMvInventoriesDelay() { return mvInventoriesDelay; }
+    public boolean isCreativeInventorySyncEnabled() {
+        return creativeInventorySyncEnabled;
+    }
+    public int getCreativeInventoryGuardTicks() {
+        return creativeInventoryGuardTicks;
+    }
     
     // Performance
     public int getMaxMergesPerTick() { return maxMergesPerTick; }
-    public boolean isMobChunkWideMerge() { return mobChunkWideMerge; }    public int getMobChunkWideRadius() { return mobChunkWideRadius; }
+    public int getSpawnMaxItemsPerTick() { return spawnMaxItemsPerTick; }
+    public int getSpawnMaxMobsPerTick() { return spawnMaxMobsPerTick; }
+    public int getSpawnMaxPendingItems() { return spawnMaxPendingItems; }
+    public int getSpawnMaxPendingMobs() { return spawnMaxPendingMobs; }
+    public long getSpawnItemTimeBudgetNanos() { return spawnItemTimeBudgetNanos; }
+    public long getSpawnMobTimeBudgetNanos() { return spawnMobTimeBudgetNanos; }
+    public int getChunkRestoreMaxEntitiesPerTick() {
+        return chunkRestoreMaxEntitiesPerTick;
+    }
+    public int getChunkRestoreMaxChunksStartedPerTick() {
+        return chunkRestoreMaxChunksStartedPerTick;
+    }
+    public long getChunkRestoreTimeBudgetNanos() {
+        return chunkRestoreTimeBudgetNanos;
+    }
+    public boolean isMobChunkWideMerge() { return mobChunkWideMerge; }
+    public int getMobChunkWideRadius() { return mobChunkWideRadius; }
+    public boolean isKSpawnerDirectMobStackEnabled() { return kSpawnerDirectMobStackEnabled; }
+
+    public int getMobPeriodicMaxStacksPerRun() { return mobPeriodicMaxStacksPerRun; }
+    public long getMobPeriodicTimeBudgetNanos() { return mobPeriodicTimeBudgetNanos; }
+    public int getDirectMobMaxAbsorptionsPerTick() { return directMobMaxAbsorptionsPerTick; }
+    public int getDirectMobMaxPersistedStacksPerTick() { return directMobMaxPersistedStacksPerTick; }
+    public long getDirectMobPersistenceTimeBudgetNanos() {
+        return directMobPersistenceTimeBudgetNanos;
+    }
 
     // Hook Kenchantement / Extra-Kill
     public boolean isExtraKillEnabled() { return extraKillEnabled; }

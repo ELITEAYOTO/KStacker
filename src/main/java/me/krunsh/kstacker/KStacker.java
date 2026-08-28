@@ -1,6 +1,7 @@
 package me.krunsh.kstacker;
 
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.entity.Entity;
 import org.bukkit.metadata.MetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -9,11 +10,15 @@ import me.krunsh.kstacker.command.KStackerCommand;
 import me.krunsh.kstacker.api.StackKillResult;
 import me.krunsh.kstacker.config.ConfigManager;
 import me.krunsh.kstacker.hook.ClearlagHook;
+import me.krunsh.kstacker.hook.KHopeDirectDropBridge;
 import me.krunsh.kstacker.hook.WorldGuardHook;
 import me.krunsh.kstacker.item.ItemStackService;
+import me.krunsh.kstacker.item.RawSimpleItemInspector;
 import me.krunsh.kstacker.listener.ChunkListener;
 import me.krunsh.kstacker.listener.CreeperStateListener;
+import me.krunsh.kstacker.listener.CreativeInventorySyncGuard;
 import me.krunsh.kstacker.listener.ItemPickupListener;
+import me.krunsh.kstacker.listener.ItemMergeListener;
 import me.krunsh.kstacker.listener.ItemSpawnListener;
 import me.krunsh.kstacker.listener.MobDamageListener;
 import me.krunsh.kstacker.listener.MobDeathListener;
@@ -26,6 +31,7 @@ import me.krunsh.kstacker.nms.NMSHandler_v1_8_R3;
 import me.krunsh.kstacker.registry.StackedItemRegistry;
 import me.krunsh.kstacker.registry.StackedMobRegistry;
 import me.krunsh.kstacker.task.SpawnBatchProcessor;
+import me.krunsh.kstacker.task.ChunkRestoreProcessor;
 
 /**
  * KStacker - Plugin de stacking avancé pour items et mobs
@@ -47,14 +53,19 @@ public class KStacker extends JavaPlugin {
     
     // Services
     private ItemStackService itemStackService;
+    private RawSimpleItemInspector rawSimpleItemInspector;
     private MobStackService mobStackService;
     
     // Hooks
     private WorldGuardHook worldGuardHook;
     private ClearlagHook clearlagHook;
+    private KHopeDirectDropBridge kHopeDirectDropBridge;
     
     // Tasks
     private SpawnBatchProcessor spawnBatchProcessor;
+    private ChunkRestoreProcessor chunkRestoreProcessor;
+    private CreativeInventorySyncGuard creativeInventorySyncGuard;
+    private int mobMergeTicks;
     
     // Listener pour protection MvInventories
     private WorldChangeListener worldChangeListener;
@@ -73,6 +84,13 @@ public class KStacker extends JavaPlugin {
         if (!nmsHandler.isSupported()) {
             getLogger().warning("Version NMS non supportée - Désactivation IA des mobs indisponible");
         }
+
+        // Inspecteur zero-copy du direct-drop. Une incompatibilite conserve
+        // automatiquement le chemin EntityItem normal.
+        rawSimpleItemInspector = RawSimpleItemInspector.initialize(this);
+        if (rawSimpleItemInspector.isAvailable()) {
+            debug("[Items] Inspecteur NMS direct-drop: actif");
+        }
         
         // 3. Initialiser les registries
         itemRegistry = new StackedItemRegistry(this);
@@ -81,9 +99,21 @@ public class KStacker extends JavaPlugin {
         // 4. Initialiser les services
         itemStackService = new ItemStackService(this);
         mobStackService = new MobStackService(this);
-        
+
+        // Services de travail borné. Ils existent avant l'enregistrement des
+        // listeners afin qu'aucun événement de chargement ne voie un getter nul.
+        spawnBatchProcessor = new SpawnBatchProcessor(this);
+        chunkRestoreProcessor = new ChunkRestoreProcessor(this);
+        creativeInventorySyncGuard = new CreativeInventorySyncGuard(this);
+
         // 5. Initialiser les hooks (optionnels)
         initHooks();
+
+        // KHopeSpigot direct-drop bridge. Registration is optional and safe:
+        // when unavailable, server producers retain their vanilla fallback.
+        // WorldGuard is now fully initialized before this bridge becomes live.
+        kHopeDirectDropBridge = new KHopeDirectDropBridge(this);
+        kHopeDirectDropBridge.register();
         
         // 6. Enregistrer les listeners
         registerListeners();
@@ -95,15 +125,31 @@ public class KStacker extends JavaPlugin {
         startTasks();
         
         long elapsed = System.currentTimeMillis() - startTime;
-        getLogger().info("KStacker v" + getDescription().getVersion() + " activé en " + elapsed + "ms");
+        logPremiumStartup(elapsed);
         logStats();
     }
 
     @Override
     public void onDisable() {
+        int itemStacks = itemRegistry == null ? 0 : itemRegistry.size();
+        int mobStacks = mobRegistry == null ? 0 : mobRegistry.size();
+        int flushedMobCounters = mobStackService == null
+                ? 0 : mobStackService.flushAllPendingDirectPersistence();
+
+        // Release the server-held MethodHandle before plugin teardown/reload.
+        if (kHopeDirectDropBridge != null) {
+            kHopeDirectDropBridge.unregister();
+        }
+
         // Vider le batch processor
         if (spawnBatchProcessor != null) {
             spawnBatchProcessor.clear();
+        }
+        if (chunkRestoreProcessor != null) {
+            chunkRestoreProcessor.clear();
+        }
+        if (creativeInventorySyncGuard != null) {
+            creativeInventorySyncGuard.clear();
         }
         
         // Sauvegarder les registries
@@ -114,7 +160,10 @@ public class KStacker extends JavaPlugin {
             mobRegistry.saveAll();
         }
         
-        getLogger().info("KStacker désactivé");
+        console("&8[&6KStacker&8] &cARRÊT &8• &7stacks &f"
+                + itemStacks + " items / " + mobStacks + " mobs"
+                + " &8• &7NBT finalisés &f" + flushedMobCounters);
+        instance = null;
     }
     
     /**
@@ -125,7 +174,7 @@ public class KStacker extends JavaPlugin {
         if (Bukkit.getPluginManager().getPlugin("WorldGuard") != null) {
             worldGuardHook = new WorldGuardHook(this);
             if (worldGuardHook.init()) {
-                getLogger().info("[Hook] WorldGuard: activé");
+                debug("[Hook] WorldGuard: activé");
             }
         } else {
             worldGuardHook = new WorldGuardHook(this);
@@ -135,7 +184,7 @@ public class KStacker extends JavaPlugin {
         if (Bukkit.getPluginManager().getPlugin("ClearLag") != null) {
             clearlagHook = new ClearlagHook(this);
             if (clearlagHook.init()) {
-                getLogger().info("[Hook] ClearLag: activé - Mobs stackés protégés");
+                debug("[Hook] ClearLag: activé - Mobs stackés protégés");
             }
         }
     }
@@ -147,25 +196,22 @@ public class KStacker extends JavaPlugin {
         // Protection MvInventories - doit être créé en premier
         worldChangeListener = new WorldChangeListener(this);
         Bukkit.getPluginManager().registerEvents(worldChangeListener, this);
+        Bukkit.getPluginManager().registerEvents(creativeInventorySyncGuard, this);
         
-        // Items
-        if (configManager.isItemStackingEnabled()) {
-            Bukkit.getPluginManager().registerEvents(new ItemSpawnListener(this), this);
-            Bukkit.getPluginManager().registerEvents(new ItemPickupListener(this), this);
-            Bukkit.getPluginManager().registerEvents(
-                    new me.krunsh.kstacker.listener.HopperPickupListener(this), this);
-            getLogger().info("[Items] Stacking activé (rayon: " + configManager.getItemMergeRadius() + " blocs)");
-        }
+        // Toujours enregistrés : le reload peut activer/désactiver la création
+        // de nouveaux stacks. Les stacks déjà persistés restent gérés afin de
+        // ne jamais perdre leur quantité logique pendant une désactivation.
+        Bukkit.getPluginManager().registerEvents(new ItemSpawnListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new ItemMergeListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new ItemPickupListener(this), this);
+        Bukkit.getPluginManager().registerEvents(
+                new me.krunsh.kstacker.listener.HopperPickupListener(this), this);
         
-        // Mobs
-        if (configManager.isMobStackingEnabled()) {
-            Bukkit.getPluginManager().registerEvents(new CreeperStateListener(this), this);
-            Bukkit.getPluginManager().registerEvents(new MobSpawnListener(this), this);
-            Bukkit.getPluginManager().registerEvents(new MobDamageListener(this), this);
-            Bukkit.getPluginManager().registerEvents(new MobLethalDamageListener(this), this);
-            Bukkit.getPluginManager().registerEvents(new MobDeathListener(this), this);
-            getLogger().info("[Mobs] Stacking activé (rayon: " + configManager.getMobMergeRadius() + " blocs, max: " + configManager.getMobMaxStackSize() + ")");
-        }
+        Bukkit.getPluginManager().registerEvents(new CreeperStateListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new MobSpawnListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new MobDamageListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new MobLethalDamageListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new MobDeathListener(this), this);
         
         // Chunks (load/unload)
         Bukkit.getPluginManager().registerEvents(new ChunkListener(this), this);
@@ -176,16 +222,28 @@ public class KStacker extends JavaPlugin {
      */
     private void startTasks() {
         // OPTIMISATION: Batch processor pour les spawns (1 tick delay)
-        spawnBatchProcessor = new SpawnBatchProcessor(this);
         Bukkit.getScheduler().runTaskTimer(this, spawnBatchProcessor, 1L, 1L);
+
+        // Restauration progressive des NBT de chunks, strictement bornée.
+        Bukkit.getScheduler().runTaskTimer(this, chunkRestoreProcessor, 1L, 1L);
+        int initiallyQueuedChunks = chunkRestoreProcessor.queueAlreadyLoadedChunks();
+        if (initiallyQueuedChunks > 0) {
+            debug("[Chunks] Restauration progressive planifiée pour "
+                    + initiallyQueuedChunks + " chunks déjà chargés");
+        }
+
+        // Fenêtre vide presque tout le temps; resynchronise seulement les
+        // joueurs créatifs venant de ramasser un stack KStacker.
+        Bukkit.getScheduler().runTaskTimer(this, creativeInventorySyncGuard, 1L, 1L);
         
         // Tâche de merge mob périodique (léger)
-        if (configManager.isMobStackingEnabled()) {
-            int interval = configManager.getMobMergeCheckInterval();
-            Bukkit.getScheduler().runTaskTimer(this, () -> {
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            int interval = Math.max(1, configManager.getMobMergeCheckInterval());
+            if (++mobMergeTicks >= interval) {
+                mobMergeTicks = 0;
                 mobStackService.runPeriodicMerge();
-            }, interval, interval);
-        }
+            }
+        }, 1L, 1L);
         
         // Tâche de nettoyage du registry (entités mortes)
         // OPTIMISATION: Intervalle augmenté car le cleanup est maintenant lazy
@@ -205,12 +263,60 @@ public class KStacker extends JavaPlugin {
             getLogger().info("[Debug] Mondes configurés: " + configManager.getWorldsList().size());
         }
     }
+
+    private void logPremiumStartup(long elapsedMs) {
+        String itemPolicy = configManager.isItemCustomStackSizesOnlyListed()
+                ? "liste " + configManager.getCustomItemStackSizeCount()
+                : (configManager.isItemCustomStackSizesEnabled()
+                        ? "global + " + configManager.getCustomItemStackSizeCount() + " custom"
+                        : "global");
+        String mobPolicy = configManager.isMobCustomStackSizesOnlyListed()
+                ? "liste " + configManager.getCustomMobStackSizeCount()
+                : (configManager.isMobCustomStackSizesEnabled()
+                        ? "global + " + configManager.getCustomMobStackSizeCount() + " custom"
+                        : "global");
+        String hooks = (worldGuardHook != null && worldGuardHook.isEnabled()
+                ? "WorldGuard " : "")
+                + (clearlagHook != null && clearlagHook.isEnabled()
+                        ? "ClearLag " : "")
+                + (kHopeDirectDropBridge != null && kHopeDirectDropBridge.isRegistered()
+                        ? "KHopeDirectDrop" : "");
+        if (hooks.trim().isEmpty()) hooks = "aucun";
+
+        console("&8[&6KStacker&8] &6◆ &fKStacker &7v" + getDescription().getVersion()
+                + " &8• &aPRÊT &8• &7" + elapsedMs + " ms");
+        console("&8[&6KStacker&8] &7Items &f" + state(configManager.isItemStackingEnabled())
+                + " &8(" + itemPolicy + ") &8• &7Mobs &f"
+                + state(configManager.isMobStackingEnabled()) + " &8(" + mobPolicy + ")");
+        console("&8[&6KStacker&8] &7Hooks &f" + hooks.trim()
+                + " &8• &7NMS &f" + (nmsHandler.isSupported() ? "v1_8_R3" : "indisponible"));
+    }
+
+    private String state(boolean enabled) {
+        return enabled ? ChatColor.GREEN + "ON" + ChatColor.WHITE
+                : ChatColor.RED + "OFF" + ChatColor.WHITE;
+    }
+
+    private void console(String message) {
+        Bukkit.getConsoleSender().sendMessage(
+                ChatColor.translateAlternateColorCodes('&', message));
+    }
     
     /**
      * Recharge la configuration
      */
     public void reload() {
+        if (kHopeDirectDropBridge != null) {
+            kHopeDirectDropBridge.unregister();
+        }
         configManager.load();
+        mobMergeTicks = 0;
+        if (spawnBatchProcessor != null) {
+            spawnBatchProcessor.updateLimits();
+        }
+        if (kHopeDirectDropBridge != null) {
+            kHopeDirectDropBridge.register();
+        }
         getLogger().info("Configuration rechargée");
     }
     
@@ -239,9 +345,19 @@ public class KStacker extends JavaPlugin {
     public ItemStackService getItemStackService() {
         return itemStackService;
     }
+
+    public RawSimpleItemInspector getRawSimpleItemInspector() {
+        return rawSimpleItemInspector;
+    }
     
     public MobStackService getMobStackService() {
         return mobStackService;
+    }
+
+    /** Point d'entrée stable découvert par KSpawner sans liaison de classloader. */
+    public boolean tryAbsorbKSpawnerSpawn(org.bukkit.entity.LivingEntity prototype, int amount) {
+        return mobStackService != null
+                && mobStackService.tryAbsorbKSpawnerSpawn(prototype, amount);
     }
     
     public WorldGuardHook getWorldGuardHook() {
@@ -251,6 +367,10 @@ public class KStacker extends JavaPlugin {
     public ClearlagHook getClearlagHook() {
         return clearlagHook;
     }
+
+    public KHopeDirectDropBridge getKHopeDirectDropBridge() {
+        return kHopeDirectDropBridge;
+    }
     
     public WorldChangeListener getWorldChangeListener() {
         return worldChangeListener;
@@ -258,6 +378,14 @@ public class KStacker extends JavaPlugin {
     
     public SpawnBatchProcessor getSpawnBatchProcessor() {
         return spawnBatchProcessor;
+    }
+
+    public ChunkRestoreProcessor getChunkRestoreProcessor() {
+        return chunkRestoreProcessor;
+    }
+
+    public CreativeInventorySyncGuard getCreativeInventorySyncGuard() {
+        return creativeInventorySyncGuard;
     }
 
     /**

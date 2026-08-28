@@ -11,10 +11,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 
-import de.tr7zw.changeme.nbtapi.NBTEntity;
 import me.krunsh.kstacker.KStacker;
-import me.krunsh.kstacker.item.ItemStackService;
-import me.krunsh.kstacker.mob.MobStackService;
 
 /**
  * Listener pour les chargements/déchargements de chunks
@@ -30,79 +27,13 @@ public class ChunkListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onChunkLoad(ChunkLoadEvent event) {
-        Chunk chunk = event.getChunk();
-        
-        // Scanner les entités du chunk pour restaurer les registries
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            if (!chunk.isLoaded()) return;
-            
-            int restoredItems = 0;
-            int restoredMobs = 0;
-            
-            for (Entity entity : chunk.getEntities()) {
-                // Items
-                if (entity instanceof Item) {
-                    Item item = (Item) entity;
-                    
-                    // Vérifier si l'item a un NBT kstacker-amount
-                    try {
-                        if (plugin.getItemStackService().hasPersistentAmount(item.getItemStack())) {
-                            // Restaurer dans le registry
-                            if (!plugin.getItemRegistry().contains(item.getUniqueId())) {
-                                plugin.getItemStackService().loadFromChunk(item);
-                                restoredItems++;
-                            }
-                        }
-                    } catch (Exception e) {
-                        // Ignorer les erreurs NBT
-                    }
-                }
-                
-                // Mobs
-                if (entity instanceof LivingEntity && !(entity instanceof Player)) {
-                    LivingEntity mob = (LivingEntity) entity;
-
-                    try {
-                        NBTEntity nbtEntity = new NBTEntity(mob);
-                        if (nbtEntity.hasKey("KStackerCount")) {
-                            if (!plugin.getMobRegistry().contains(mob.getUniqueId())) {
-                                plugin.getMobStackService().loadFromChunk(mob);
-                                restoredMobs++;
-                            }
-                        }
-                    } catch (Exception e) {
-                        // NBTEntity peut ne pas être supporté pour tous les types
-                    }
-                }
-            }
-            
-            if (restoredItems > 0 || restoredMobs > 0) {
-                plugin.debug("[Chunk] Restauré depuis " + chunk.getWorld().getName() 
-                    + " [" + chunk.getX() + ", " + chunk.getZ() + "]: "
-                    + restoredItems + " items, " + restoredMobs + " mobs");
-            }
-
-            // Cascade de fusion pour les stacks existants dans ce chunk.
-            // Planifié 1 tick plus tard pour que tous les items soient bien chargés.
-            if (restoredItems > 1) {
-                plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-                    if (!chunk.isLoaded()) return;
-                    for (Entity entity : chunk.getEntities()) {
-                        if (!(entity instanceof Item)) continue;
-                        Item item = (Item) entity;
-                        if (!item.isValid() || item.isDead()) continue;
-                        if (plugin.getItemRegistry().contains(item.getUniqueId())) {
-                            plugin.getItemStackService().mergeNearbyIntoTarget(item);
-                        }
-                    }
-                }, 1L);
-            }
-        }, 1L);
+        plugin.getChunkRestoreProcessor().queueChunk(event.getChunk());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onChunkUnload(ChunkUnloadEvent event) {
         Chunk chunk = event.getChunk();
+        plugin.getChunkRestoreProcessor().cancelChunk(chunk);
         
         int savedItems = 0;
         int savedMobs = 0;

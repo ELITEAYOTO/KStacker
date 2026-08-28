@@ -4,6 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.Test;
 
 public class LogicalItemQuantityTest {
@@ -47,6 +50,42 @@ public class LogicalItemQuantityTest {
         assertEquals(150L, plan.getSourceAfter());
         assertEquals(100L, plan.getMoved());
         assertFalse(plan.consumedSource());
+    }
+
+    @Test
+    public void rapidDropOfThirtySixFullStacksConservesEveryItem() {
+        List<Long> representatives = new ArrayList<>();
+
+        for (int droppedStack = 0; droppedStack < 36; droppedStack++) {
+            long source = 64L;
+            for (int index = 0;
+                    index < representatives.size() && source > 0L;
+                    index++) {
+                LogicalItemQuantity.MergePlan plan =
+                        LogicalItemQuantity.planMerge(
+                                representatives.get(index),
+                                source,
+                                1000L);
+                representatives.set(index, plan.getTargetAfter());
+                source = plan.getSourceAfter();
+            }
+            if (source > 0L) {
+                representatives.add(source);
+            }
+        }
+
+        long total = 0L;
+        for (long representative : representatives) {
+            assertTrue(representative > 0L);
+            assertTrue(representative <= 1000L);
+            total += representative;
+        }
+
+        assertEquals(3, representatives.size());
+        assertEquals(2304L, total);
+        assertEquals(Long.valueOf(1000L), representatives.get(0));
+        assertEquals(Long.valueOf(1000L), representatives.get(1));
+        assertEquals(Long.valueOf(304L), representatives.get(2));
     }
 
     @Test

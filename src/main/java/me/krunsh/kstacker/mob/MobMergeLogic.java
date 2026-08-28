@@ -37,6 +37,10 @@ public class MobMergeLogic {
         }
         
         EntityType type = mob.getType();
+
+        if (!config.isMobAllowedByCustomStackSizes(type)) {
+            return false;
+        }
         
         // 1. Blacklist de types
         if (config.isMobBlacklisted(type)) {
@@ -90,10 +94,10 @@ public class MobMergeLogic {
         }
 
         // Ne jamais melanger un mob KSpawner passif avec un mob classique.
-        // Pour les Creepers, cette distinction conditionne le droit d'exploser.
-        if (a instanceof Creeper && b instanceof Creeper
-                && !MobMergePolicy.hasCompatibleProvenance(
-                        MobProvenance.isKSpawnerMob(a), MobProvenance.isKSpawnerMob(b))) {
+        // La provenance conditionne l'IA, le ciblage et, pour les Creepers,
+        // le droit d'exploser : elle doit donc rester homogène pour tout type.
+        if (!MobMergePolicy.hasCompatibleProvenance(
+                MobProvenance.isKSpawnerMob(a), MobProvenance.isKSpawnerMob(b))) {
             return false;
         }
         

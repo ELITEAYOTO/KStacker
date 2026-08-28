@@ -41,7 +41,7 @@ public class MobDeathListener implements Listener {
     public void onEntityDeath(EntityDeathEvent event) {
         LivingEntity mob = event.getEntity();
 
-        // Cas 1 : ghost -> appliquer le multiplier sur drops/XP si shift-kill
+        // Cas 1 : ghost -> appliquer le multiplicateur ExtraKill sur drops/XP.
         if (mob.hasMetadata(MobStackService.META_GHOST)) {
             if (mob.hasMetadata(MobStackService.META_KILL_MULTIPLIER)) {
                 int mult = mob.getMetadata(MobStackService.META_KILL_MULTIPLIER).get(0).asInt();

@@ -2,6 +2,7 @@ package me.krunsh.kstacker.hook;
 
 import java.lang.reflect.Method;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Bukkit;
@@ -26,8 +27,11 @@ public class WorldGuardHook {
     private Method getApplicableRegionsMethod;
     
     // === CACHE OPTIMISATION ===
-    // Cache: chunkKey -> CacheEntry (résultat + timestamp)
-    private final Map<Long, CacheEntry> regionCache = new ConcurrentHashMap<>();
+    // Cache exact par monde et bloc. Une région WorldGuard peut ne couvrir
+    // qu'une partie d'un chunk ou une plage verticale : un cache par chunk
+    // pourrait donc autoriser une fusion à un emplacement interdit.
+    private final Map<UUID, ConcurrentHashMap<Long, CacheEntry>> regionCache =
+            new ConcurrentHashMap<>();
     
     // Durée du cache en millisecondes (5 secondes)
     private static final long CACHE_DURATION_MS = 5000L;
@@ -116,11 +120,14 @@ public class WorldGuardHook {
         // Cleanup périodique du cache
         maybeCacheCleanup();
         
-        // Calculer la clé du chunk
-        long chunkKey = getChunkKey(location);
+        UUID worldId = location.getWorld().getUID();
+        ConcurrentHashMap<Long, CacheEntry> worldCache = regionCache.computeIfAbsent(
+                worldId, ignored -> new ConcurrentHashMap<Long, CacheEntry>());
+        long blockKey = SpatialBlockKey.pack(
+                location.getBlockX(), location.getBlockY(), location.getBlockZ());
         
         // Vérifier le cache
-        CacheEntry cached = regionCache.get(chunkKey);
+        CacheEntry cached = worldCache.get(blockKey);
         if (cached != null && !cached.isExpired()) {
             return cached.allowed;
         }
@@ -129,19 +136,9 @@ public class WorldGuardHook {
         boolean allowed = checkRegionAllowed(location);
         
         // Mettre en cache
-        regionCache.put(chunkKey, new CacheEntry(allowed));
+        worldCache.put(blockKey, new CacheEntry(allowed));
         
         return allowed;
-    }
-    
-    /**
-     * Calcule une clé unique pour un chunk
-     */
-    private long getChunkKey(Location location) {
-        int chunkX = location.getBlockX() >> 4;
-        int chunkZ = location.getBlockZ() >> 4;
-        int worldHash = location.getWorld().getName().hashCode() & 0xFFFF;
-        return ((long) worldHash << 48) | ((long) (chunkX & 0xFFFFFF) << 24) | (chunkZ & 0xFFFFFF);
     }
     
     /**
@@ -184,7 +181,7 @@ public class WorldGuardHook {
             
         } catch (Exception e) {
             plugin.debug("[WorldGuard] Erreur vérification région: " + e.getMessage());
-            return true;
+            return false;
         }
     }
     
@@ -195,7 +192,14 @@ public class WorldGuardHook {
         accessCount++;
         if (accessCount >= CLEANUP_THRESHOLD) {
             accessCount = 0;
-            regionCache.entrySet().removeIf(e -> e.getValue().isExpired());
+            for (Map.Entry<UUID, ConcurrentHashMap<Long, CacheEntry>> entry
+                    : regionCache.entrySet()) {
+                ConcurrentHashMap<Long, CacheEntry> worldCache = entry.getValue();
+                worldCache.entrySet().removeIf(e -> e.getValue().isExpired());
+                if (worldCache.isEmpty()) {
+                    regionCache.remove(entry.getKey(), worldCache);
+                }
+            }
         }
     }
     

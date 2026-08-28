@@ -25,6 +25,7 @@ public class MobSpawnListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onCreatureSpawn(CreatureSpawnEvent event) {
+        if (!plugin.getConfigManager().isMobStackingEnabled()) return;
         LivingEntity mob = event.getEntity();
         CreatureSpawnEvent.SpawnReason reason = event.getSpawnReason();
         
